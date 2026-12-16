@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.ContentUris
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
+import android.widget.ImageView
+import android.widget.VideoView
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -36,6 +38,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Slider
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -58,7 +63,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asComposeRenderEffect
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,6 +106,29 @@ private fun YuukiSongApp() {
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
     var search by remember { mutableStateOf("") }
     var selectedTab by remember { mutableStateOf("Todo") }
+    val preferences = remember { context.getSharedPreferences("yuuki_visual_settings", android.content.Context.MODE_PRIVATE) }
+    var backgroundUri by remember { mutableStateOf(preferences.getString("background_uri", null)) }
+    var backgroundKind by remember { mutableStateOf(preferences.getString("background_kind", "none") ?: "none") }
+    var blurAmount by remember { mutableStateOf(preferences.getFloat("blur_amount", 10f)) }
+    var darkness by remember { mutableStateOf(preferences.getFloat("darkness", 0.42f)) }
+    var showSettings by remember { mutableStateOf(false) }
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            backgroundUri = uri.toString()
+            backgroundKind = "image"
+            preferences.edit().putString("background_uri", backgroundUri).putString("background_kind", backgroundKind).apply()
+        }
+    }
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            backgroundUri = uri.toString()
+            backgroundKind = "video"
+            preferences.edit().putString("background_uri", backgroundUri).putString("background_kind", backgroundKind).apply()
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         permissionGranted = it
@@ -171,6 +198,27 @@ private fun YuukiSongApp() {
 
     Surface(Modifier.fillMaxSize(), color = Ink) {
         Box(Modifier.fillMaxSize()) {
+            // Fondo elegido por el usuario. El vídeo se reproduce en silencio y en bucle.
+            if (backgroundUri != null && backgroundKind == "image") {
+                AndroidView(
+                    factory = { viewContext -> ImageView(viewContext).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageURI(Uri.parse(backgroundUri)) } },
+                    update = { it.setImageURI(Uri.parse(backgroundUri)) },
+                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                        if (Build.VERSION.SDK_INT >= 31 && blurAmount > 0f) renderEffect = android.graphics.RenderEffect.createBlurEffect(blurAmount * 1.8f, blurAmount * 1.8f, android.graphics.Shader.TileMode.CLAMP).asComposeRenderEffect()
+                    }
+                )
+            } else if (backgroundUri != null && backgroundKind == "video") {
+                AndroidView(
+                    factory = { viewContext -> VideoView(viewContext).apply {
+                        setVideoURI(Uri.parse(backgroundUri))
+                        setOnPreparedListener { media -> media.isLooping = true; media.setVolume(0f, 0f); start() }
+                    } },
+                    update = { view -> if (view.tag != backgroundUri) { view.tag = backgroundUri; view.setVideoURI(Uri.parse(backgroundUri)); view.setOnPreparedListener { media -> media.isLooping = true; media.setVolume(0f, 0f); view.start() } } },
+                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                        if (Build.VERSION.SDK_INT >= 31 && blurAmount > 0f) renderEffect = android.graphics.RenderEffect.createBlurEffect(blurAmount * 1.8f, blurAmount * 1.8f, android.graphics.Shader.TileMode.CLAMP).asComposeRenderEffect()
+                    }
+                )
+            }
             // Real GPU blur of the animated ambient-light layer. The glass panels sit above it.
             Box(
                 Modifier
@@ -180,16 +228,38 @@ private fun YuukiSongApp() {
                             .createBlurEffect(76f, 76f, android.graphics.Shader.TileMode.CLAMP)
                             .asComposeRenderEffect()
                     }
-                    .background(Brush.linearGradient(listOf(Color(0xFF090A20), Color(0xFF17102F), Color(0xFF082638))))
+                    .background(Brush.linearGradient(listOf(Color(0xFF090A20).copy(alpha = 0.48f), Color(0xFF17102F).copy(alpha = 0.44f), Color(0xFF082638).copy(alpha = 0.42f))))
             ) {
                 Box(Modifier.offset(x = 145.dp + drift.dp, y = 65.dp).size(260.dp).clip(CircleShape).background(Color(0xFF765BFF).copy(alpha = glow)))
                 Box(Modifier.offset(x = (-105).dp, y = 350.dp - drift.dp).size(250.dp).clip(CircleShape).background(Color(0xFF21D7E5).copy(alpha = glow * 0.58f)))
                 Box(Modifier.offset(x = 80.dp, y = 620.dp).size(190.dp).clip(CircleShape).background(Color(0xFFB36BFF).copy(alpha = shimmer)))
             }
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.12f), Color.Transparent, Color(0xFF050611).copy(alpha = 0.42f)))))
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = darkness)))
 
             Column(Modifier.fillMaxSize().padding(top = 38.dp, start = 19.dp, end = 19.dp, bottom = 13.dp)) {
-                Header()
+                Header { showSettings = !showSettings }
+                if (showSettings) {
+                    Spacer(Modifier.height(12.dp))
+                    GlassSurface(Modifier.fillMaxWidth(), radius = 24.dp, padding = 14.dp) {
+                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Text("PERSONALIZACIÓN", color = Aqua, fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 1.6.sp)
+                            Text("Elige el ambiente de tu música", color = SoftWhite, fontSize = 13.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TabPill("Foto", false) { imagePicker.launch(arrayOf("image/*")) }
+                                TabPill("Vídeo MP4", false) { videoPicker.launch(arrayOf("video/mp4", "video/*")) }
+                                TabPill("Original", false) {
+                                    backgroundUri = null; backgroundKind = "none"
+                                    preferences.edit().remove("background_uri").putString("background_kind", "none").apply()
+                                }
+                            }
+                            Text("Desenfoque del fondo", color = SoftWhite, fontSize = 11.sp)
+                            Slider(value = blurAmount, onValueChange = { blurAmount = it }, valueRange = 0f..28f, onValueChangeFinished = { preferences.edit().putFloat("blur_amount", blurAmount).apply() })
+                            Text("Oscuridad del fondo", color = SoftWhite, fontSize = 11.sp)
+                            Slider(value = darkness, onValueChange = { darkness = it }, valueRange = 0.05f..0.8f, onValueChangeFinished = { preferences.edit().putFloat("darkness", darkness).apply() })
+                            Text("El vídeo se reproduce sin sonido y en bucle.", color = Muted, fontSize = 10.sp)
+                        }
+                    }
+                }
                 Spacer(Modifier.height(20.dp))
                 HeroCard(currentSong, playing) {
                     val active = player
@@ -263,7 +333,7 @@ private fun YuukiSongApp() {
 }
 
 @Composable
-private fun Header() {
+private fun Header(onSettingsClick: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(48.dp).shadow(20.dp, RoundedCornerShape(17.dp), ambientColor = Lavender.copy(alpha = 0.55f)).clip(RoundedCornerShape(17.dp)).background(Brush.linearGradient(listOf(Color(0xFFF0E9FF), Color(0xFF8CEBF4), Color(0xFF9C82FF)))), contentAlignment = Alignment.Center) {
             Text("Y", color = Color(0xFF17132F), fontSize = 26.sp, fontWeight = FontWeight.Black)
@@ -274,8 +344,8 @@ private fun Header() {
             Text("MUSIC IN A NEW LIGHT", color = Muted, fontSize = 8.sp, letterSpacing = 2.1.sp)
         }
         Spacer(Modifier.weight(1f))
-        Box(Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.10f)).border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape).padding(horizontal = 11.dp, vertical = 8.dp)) {
-            Text("✦  LIQUID", color = Aqua, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Box(Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.10f)).border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape).clickable(onClick = onSettingsClick).padding(horizontal = 11.dp, vertical = 8.dp)) {
+            Text("⚙ AJUSTES", color = Aqua, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         }
     }
 }
@@ -403,7 +473,10 @@ private fun GlassSurface(modifier: Modifier = Modifier, radius: Dp = 24.dp, padd
         modifier
             .shadow(24.dp, shape, ambientColor = Color(0xFF8872FF).copy(alpha = 0.22f))
             .clip(shape)
-            .background(Color(0xFFB9C9FF).copy(alpha = 0.075f))
+            .graphicsLayer {
+                if (Build.VERSION.SDK_INT >= 31) renderEffect = android.graphics.RenderEffect.createBlurEffect(1.2f, 1.2f, android.graphics.Shader.TileMode.CLAMP).asComposeRenderEffect()
+            }
+            .background(Color(0xFFB9C9FF).copy(alpha = 0.105f))
             .background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.16f), Color(0xFF9D8CFF).copy(alpha = 0.075f), Color(0xFF72E8F2).copy(alpha = 0.055f), Color.White.copy(alpha = 0.035f))))
             .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.42f), Color(0xFFB7A6FF).copy(alpha = 0.20f), Color(0xFF8BEAF4).copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f))), shape)
             .padding(padding)
