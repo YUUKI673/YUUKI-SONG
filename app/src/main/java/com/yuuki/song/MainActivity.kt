@@ -12,7 +12,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -21,6 +20,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,23 +56,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 
-private data class Song(
-    val id: Long,
-    val title: String,
-    val artist: String,
-    val uri: Uri
-)
+private data class Song(val id: Long, val title: String, val artist: String, val uri: Uri)
 
-private val Ink = Color(0xFF09091B)
-private val Lavender = Color(0xFFBBA8FF)
-private val Aqua = Color(0xFF82E8F5)
-private val SoftWhite = Color(0xFFF8F6FF)
+private val Ink = Color(0xFF070817)
+private val Lavender = Color(0xFFC5B5FF)
+private val Aqua = Color(0xFF8BEAF4)
+private val SoftWhite = Color(0xFFF9F7FF)
+private val Muted = Color(0xFFC4BEDB)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -81,8 +82,8 @@ class MainActivity : ComponentActivity() {
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
         window.decorView.systemUiVisibility =
             android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-            android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-            android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         setContent { MaterialTheme { YuukiSongApp() } }
     }
 }
@@ -92,14 +93,9 @@ private fun YuukiSongApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val songs = remember { mutableStateListOf<Song>() }
     val favorites = remember { mutableStateListOf<Long>() }
+    val permissionName = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
     var permissionGranted by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(
-                context,
-                if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
-                else Manifest.permission.READ_EXTERNAL_STORAGE
-            ) == PackageManager.PERMISSION_GRANTED
-        )
+        mutableStateOf(ContextCompat.checkSelfPermission(context, permissionName) == PackageManager.PERMISSION_GRANTED)
     }
     var currentSong by remember { mutableStateOf<Song?>(null) }
     var playing by remember { mutableStateOf(false) }
@@ -107,27 +103,16 @@ private fun YuukiSongApp() {
     var search by remember { mutableStateOf("") }
     var selectedTab by remember { mutableStateOf("Todo") }
 
-    val permission = if (Build.VERSION.SDK_INT >= 33) {
-        Manifest.permission.READ_MEDIA_AUDIO
-    } else Manifest.permission.READ_EXTERNAL_STORAGE
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { permissionGranted = it }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        permissionGranted = it
+    }
 
     fun scanLibrary() {
         val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-        val projection = arrayOf(
-            MediaStore.Audio.Media._ID,
-            MediaStore.Audio.Media.TITLE,
-            MediaStore.Audio.Media.ARTIST
-        )
-        val result = mutableListOf<Song>()
+        val projection = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST)
+        val found = mutableListOf<Song>()
         context.contentResolver.query(
-            collection,
-            projection,
-            "${MediaStore.Audio.Media.IS_MUSIC} != 0",
-            null,
+            collection, projection, "${MediaStore.Audio.Media.IS_MUSIC} != 0", null,
             "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
         )?.use { cursor ->
             val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
@@ -135,29 +120,23 @@ private fun YuukiSongApp() {
             val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idCol)
-                result += Song(
+                found += Song(
                     id,
-                    cursor.getString(titleCol) ?: "Canción sin título",
-                    cursor.getString(artistCol)?.takeUnless { it == "<unknown>" } ?: "Artista desconocido",
+                    cursor.getString(titleCol)?.takeIf { it.isNotBlank() } ?: "Canción sin título",
+                    cursor.getString(artistCol)?.takeUnless { it.isNullOrBlank() || it == "<unknown>" } ?: "Artista desconocido",
                     ContentUris.withAppendedId(collection, id)
                 )
             }
         }
         songs.clear()
-        songs.addAll(result)
+        songs.addAll(found)
     }
 
     fun releasePlayer() {
-        val old = player
-        if (old != null) {
-            try {
-                if (old.isPlaying) old.pause()
-                old.stop()
-            } catch (_: IllegalStateException) {
-                // Ya estaba detenido.
-            } finally {
-                old.release()
-            }
+        player?.let { old ->
+            runCatching { if (old.isPlaying) old.pause() }
+            runCatching { old.stop() }
+            old.release()
         }
         player = null
         playing = false
@@ -165,205 +144,118 @@ private fun YuukiSongApp() {
 
     fun startSong(song: Song) {
         releasePlayer()
-        val created = runCatching { MediaPlayer.create(context, song.uri) }.getOrNull()
         currentSong = song
+        val created = runCatching { MediaPlayer.create(context, song.uri) }.getOrNull()
         if (created == null) {
             playing = false
             return
         }
         player = created
-        created.setOnCompletionListener {
-            playing = false
-        }
+        created.setOnCompletionListener { playing = false }
         created.start()
         playing = true
     }
 
-    LaunchedEffect(permissionGranted) {
-        if (permissionGranted) scanLibrary()
-    }
-    DisposableEffect(Unit) {
-        onDispose { releasePlayer() }
-    }
+    LaunchedEffect(permissionGranted) { if (permissionGranted) scanLibrary() }
+    DisposableEffect(Unit) { onDispose { releasePlayer() } }
 
     val visibleSongs = songs.filter { song ->
-        val matchesSearch = song.title.contains(search, true) || song.artist.contains(search, true)
-        val matchesTab = selectedTab == "Todo" || song.id in favorites
-        matchesSearch && matchesTab
+        (song.title.contains(search, true) || song.artist.contains(search, true)) &&
+            (selectedTab == "Todo" || song.id in favorites)
     }
 
-    val transition = rememberInfiniteTransition(label = "ambient")
-    val glowAlpha by transition.animateFloat(
-        initialValue = 0.20f,
-        targetValue = 0.42f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(3600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "glow"
-    )
-    val drift by transition.animateFloat(
-        initialValue = -12f,
-        targetValue = 18f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(5200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "drift"
-    )
+    val ambient = rememberInfiniteTransition(label = "liquid-ambient")
+    val glow by ambient.animateFloat(0.18f, 0.43f, infiniteRepeatable(tween(4200, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "glow")
+    val drift by ambient.animateFloat(-22f, 22f, infiniteRepeatable(tween(7000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "drift")
+    val shimmer by ambient.animateFloat(0.12f, 0.30f, infiniteRepeatable(tween(3100), RepeatMode.Reverse), label = "shimmer")
 
-    Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.linearGradient(
-                        listOf(Color(0xFF08091B), Color(0xFF17102F), Color(0xFF071C31))
-                    )
-                )
-        ) {
+    Surface(Modifier.fillMaxSize(), color = Ink) {
+        Box(Modifier.fillMaxSize()) {
+            // Real GPU blur of the animated ambient-light layer. The glass panels sit above it.
             Box(
                 Modifier
-                    .offset(x = 175.dp + drift.dp, y = 80.dp)
-                    .size(230.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF7558FF).copy(alpha = glowAlpha))
-            )
-            Box(
-                Modifier
-                    .offset(x = (-95).dp, y = 360.dp - drift.dp)
-                    .size(210.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF20CDE2).copy(alpha = glowAlpha * 0.55f))
-            )
-
-            Column(
-                modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = 38.dp, start = 20.dp, end = 20.dp, bottom = 14.dp)
+                    .graphicsLayer {
+                        renderEffect = android.graphics.RenderEffect
+                            .createBlurEffect(76f, 76f, android.graphics.Shader.TileMode.CLAMP)
+                            .asComposeRenderEffect()
+                    }
+                    .background(Brush.linearGradient(listOf(Color(0xFF090A20), Color(0xFF17102F), Color(0xFF082638))))
             ) {
+                Box(Modifier.offset(x = 145.dp + drift.dp, y = 65.dp).size(260.dp).clip(CircleShape).background(Color(0xFF765BFF).copy(alpha = glow)))
+                Box(Modifier.offset(x = (-105).dp, y = 350.dp - drift.dp).size(250.dp).clip(CircleShape).background(Color(0xFF21D7E5).copy(alpha = glow * 0.58f)))
+                Box(Modifier.offset(x = 80.dp, y = 620.dp).size(190.dp).clip(CircleShape).background(Color(0xFFB36BFF).copy(alpha = shimmer)))
+            }
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.12f), Color.Transparent, Color(0xFF050611).copy(alpha = 0.42f)))))
+
+            Column(Modifier.fillMaxSize().padding(top = 38.dp, start = 19.dp, end = 19.dp, bottom = 13.dp)) {
                 Header()
-                Spacer(Modifier.height(22.dp))
-                HeroCard(
-                    song = currentSong,
-                    playing = playing,
-                    onPlay = {
-                        if (currentSong != null && player != null) {
-                            val active = player
-                            if (playing) {
-                                active?.pause()
-                                playing = false
-                            } else {
-                                active?.start()
-                                playing = true
-                            }
-                        } else if (songs.isNotEmpty()) startSong(songs.first())
-                    }
-                )
                 Spacer(Modifier.height(20.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "TU COLECCIÓN",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.sp
-                    )
+                HeroCard(currentSong, playing) {
+                    val active = player
+                    if (active == null) songs.firstOrNull()?.let { startSong(it) }
+                    else if (playing) { active.pause(); playing = false }
+                    else { active.start(); playing = true }
+                }
+                Spacer(Modifier.height(19.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("TU COLECCIÓN", color = SoftWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                     Spacer(Modifier.weight(1f))
-                    Text(
-                        "${songs.size} pistas",
-                        color = Color(0xFFB9B3D2),
-                        fontSize = 12.sp
-                    )
+                    Text("${songs.size} pistas", color = Muted, fontSize = 11.sp)
                 }
-                Spacer(Modifier.height(12.dp))
-                GlassSearch(value = search, onValueChange = { search = it })
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(11.dp))
+                GlassSearch(search, { search = it })
+                Spacer(Modifier.height(11.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    listOf("Todo", "Favoritos").forEach { tab ->
-                        TabPill(
-                            text = tab,
-                            selected = selectedTab == tab,
-                            onClick = { selectedTab = tab }
-                        )
-                    }
+                    listOf("Todo", "Favoritos").forEach { tab -> TabPill(tab, selectedTab == tab) { selectedTab = tab } }
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(11.dp))
 
                 if (!permissionGranted) {
-                    GlassSurface(Modifier.fillMaxWidth(), radius = 22.dp) {
+                    GlassSurface(Modifier.fillMaxWidth()) {
                         Column {
                             Text("Tu música te espera", color = SoftWhite, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(6.dp))
-                            Text("Permite el acceso al audio para llenar YUUKI SONG con tus canciones.", color = Color(0xFFC9C4DF), fontSize = 13.sp)
-                            Spacer(Modifier.height(14.dp))
-                            AccentButton("Dar permiso", onClick = { permissionLauncher.launch(permission) })
+                            Text("Permite el acceso al audio para llenar YUUKI SONG con tus canciones.", color = Muted, fontSize = 13.sp)
+                            Spacer(Modifier.height(13.dp))
+                            AccentButton("DAR PERMISO") { permissionLauncher.launch(permissionName) }
                         }
                     }
                 } else if (visibleSongs.isEmpty()) {
-                    GlassSurface(Modifier.fillMaxWidth(), radius = 22.dp) {
+                    GlassSurface(Modifier.fillMaxWidth()) {
                         Column {
-                            Text(
-                                if (selectedTab == "Favoritos") "Aún no tienes favoritos" else "Tu biblioteca está esperando",
-                                color = SoftWhite,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Text(if (selectedTab == "Favoritos") "Aún no tienes favoritos" else "Tu biblioteca está esperando", color = SoftWhite, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(5.dp))
                             Text(
                                 if (selectedTab == "Favoritos") "Toca el corazón de una canción para guardarla aquí."
                                 else if (search.isNotBlank()) "No encontramos coincidencias. Prueba otra búsqueda."
                                 else "No encontramos archivos de música en el dispositivo.",
-                                color = Color(0xFFC9C4DF),
-                                fontSize = 13.sp
+                                color = Muted, fontSize = 13.sp
                             )
                         }
                     }
                 } else {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(9.dp)
-                    ) {
+                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                         items(visibleSongs, key = { it.id }) { song ->
-                            SongTile(
-                                song = song,
-                                isCurrent = currentSong?.id == song.id,
-                                isFavorite = song.id in favorites,
+                            SongTile(song, currentSong?.id == song.id, song.id in favorites,
                                 onClick = { startSong(song) },
-                                onFavorite = {
-                                    if (song.id in favorites) favorites.remove(song.id)
-                                    else favorites.add(song.id)
-                                }
-                            )
+                                onFavorite = { if (song.id in favorites) favorites.remove(song.id) else favorites.add(song.id) })
                         }
                     }
                 }
-
                 if (currentSong != null) {
-                    Spacer(Modifier.height(12.dp))
-                    MiniPlayer(
-                        song = currentSong!!,
-                        playing = playing,
+                    Spacer(Modifier.height(11.dp))
+                    MiniPlayer(currentSong!!, playing,
                         onPlayPause = {
                             val active = player
-                            if (active != null) {
-                                if (playing) {
-                                    active.pause()
-                                    playing = false
-                                } else {
-                                    active.start()
-                                    playing = true
-                                }
-                            } else currentSong?.let { startSong(it) }
+                            if (active == null) currentSong?.let { startSong(it) }
+                            else if (playing) { active.pause(); playing = false }
+                            else { active.start(); playing = true }
                         },
                         onNext = {
                             val index = songs.indexOfFirst { it.id == currentSong?.id }
                             if (songs.isNotEmpty()) startSong(songs[(index + 1).mod(songs.size)])
-                        }
-                    )
+                        })
                 }
             }
         }
@@ -373,244 +265,115 @@ private fun YuukiSongApp() {
 @Composable
 private fun Header() {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(49.dp)
-                .shadow(18.dp, RoundedCornerShape(17.dp), ambientColor = Lavender.copy(alpha = 0.45f))
-                .clip(RoundedCornerShape(17.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFFE2D8FF), Color(0xFF70E8F5)))),
-            contentAlignment = Alignment.Center
-        ) {
-            Text("Y", color = Color(0xFF19132F), fontSize = 25.sp, fontWeight = FontWeight.Black)
+        Box(Modifier.size(48.dp).shadow(20.dp, RoundedCornerShape(17.dp), ambientColor = Lavender.copy(alpha = 0.55f)).clip(RoundedCornerShape(17.dp)).background(Brush.linearGradient(listOf(Color(0xFFF0E9FF), Color(0xFF8CEBF4), Color(0xFF9C82FF)))), contentAlignment = Alignment.Center) {
+            Text("Y", color = Color(0xFF17132F), fontSize = 26.sp, fontWeight = FontWeight.Black)
         }
         Spacer(Modifier.width(12.dp))
         Column {
-            Text("YUUKI SONG", color = SoftWhite, fontSize = 21.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
-            Text("MUSIC IN A NEW LIGHT", color = Color(0xFFBDB6D9), fontSize = 9.sp, letterSpacing = 2.1.sp)
+            Text("YUUKI SONG", color = SoftWhite, fontSize = 20.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
+            Text("MUSIC IN A NEW LIGHT", color = Muted, fontSize = 8.sp, letterSpacing = 2.1.sp)
         }
         Spacer(Modifier.weight(1f))
-        Box(
-            Modifier
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.09f))
-                .padding(horizontal = 12.dp, vertical = 9.dp)
-        ) {
-            Text("✦  GLASS", color = Aqua, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Box(Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.10f)).border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape).padding(horizontal = 11.dp, vertical = 8.dp)) {
+            Text("✦  LIQUID", color = Aqua, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         }
     }
 }
 
 @Composable
 private fun HeroCard(song: Song?, playing: Boolean, onPlay: () -> Unit) {
-    GlassSurface(
-        modifier = Modifier.fillMaxWidth(),
-        radius = 30.dp,
-        padding = 18.dp
-    ) {
+    GlassSurface(Modifier.fillMaxWidth(), radius = 30.dp, padding = 17.dp) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("EXPERIENCIA SONORA", color = Aqua, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                Text("EXPERIENCIA SONORA", color = Aqua, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
                 Spacer(Modifier.weight(1f))
-                Text("✧  01", color = Color(0xFFBFB4F4), fontSize = 11.sp)
+                Text("✧  LIVE GLASS", color = Lavender, fontSize = 9.sp)
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(15.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(112.dp)
-                        .shadow(20.dp, RoundedCornerShape(25.dp), ambientColor = Color(0xFF8C6DFF).copy(alpha = 0.5f))
-                        .clip(RoundedCornerShape(25.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFFB7A4FF), Color(0xFF6A55C9), Color(0xFF4AD5E5))
-                            )
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        Modifier
-                            .size(76.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF15142E).copy(alpha = 0.82f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("♫", color = Color(0xFFD9D0FF), fontSize = 43.sp)
+                Box(Modifier.size(112.dp).shadow(22.dp, RoundedCornerShape(25.dp), ambientColor = Lavender.copy(alpha = 0.55f)).clip(RoundedCornerShape(25.dp)).background(Brush.linearGradient(listOf(Color(0xFFE0D5FF), Color(0xFF7864D7), Color(0xFF36C8D9)))), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(78.dp).clip(CircleShape).background(Color(0xFF17152F).copy(alpha = 0.92f)).border(1.dp, Color.White.copy(alpha = 0.38f), CircleShape), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(17.dp).clip(CircleShape).background(Color(0xFFE8E3FF)))
+                        Text("♫", color = Color.Transparent, fontSize = 1.sp)
                     }
-                    Box(
-                        Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(11.dp)
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.9f))
-                    )
+                    Box(Modifier.align(Alignment.TopStart).fillMaxWidth().height(34.dp).background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.34f), Color.Transparent))))
                 }
-                Spacer(Modifier.width(16.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("AHORA SUENA", color = Color(0xFFC7BFF0), fontSize = 9.sp, letterSpacing = 1.8.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(15.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("AHORA SUENA", color = Lavender, fontSize = 9.sp, letterSpacing = 1.7.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(7.dp))
-                    Text(
-                        song?.title ?: "Tu mundo, tu música",
-                        color = SoftWhite,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Text(song?.title ?: "Tu mundo, tu música", color = SoftWhite, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(4.dp))
-                    Text(
-                        song?.artist ?: "Descubre tu biblioteca",
-                        color = Color(0xFFC5C0D9),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    AccentButton(if (playing) "PAUSAR Ⅱ" else "REPRODUCIR ▶", onClick = onPlay, compact = true)
+                    Text(song?.artist ?: "Descubre tu biblioteca", color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(11.dp))
+                    AccentButton(if (playing) "PAUSAR Ⅱ" else "REPRODUCIR ▶", onPlay, compact = true)
                 }
             }
             Spacer(Modifier.height(17.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.Bottom) {
-                val heights = listOf(8, 16, 11, 23, 14, 29, 12, 20, 9, 25, 14, 19, 8, 15, 11, 24, 9, 17, 12, 22, 8, 14, 10, 19)
-                heights.forEachIndexed { index, height ->
-                    val transition = rememberInfiniteTransition(label = "equalizer$index")
-                    val scale by transition.animateFloat(
-                        initialValue = 0.45f,
-                        targetValue = 1f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(500 + index * 37, easing = FastOutSlowInEasing),
-                            repeatMode = RepeatMode.Reverse
-                        ),
-                        label = "bar$index"
-                    )
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .height((height * scale).dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Aqua.copy(alpha = 0.9f), Lavender.copy(alpha = 0.65f))
-                                )
-                            )
-                    )
-                }
-            }
+            Equalizer(playing)
+        }
+    }
+}
+
+@Composable
+private fun Equalizer(playing: Boolean) {
+    val heights = listOf(8, 15, 11, 23, 14, 29, 12, 20, 9, 25, 14, 19, 8, 15, 11, 24, 9, 17, 12, 22, 8, 14, 10, 19)
+    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.Bottom) {
+        heights.forEachIndexed { index, height ->
+            val transition = rememberInfiniteTransition(label = "eq$index")
+            val scale by transition.animateFloat(if (playing) 0.35f else 0.48f, if (playing) 1f else 0.70f,
+                infiniteRepeatable(tween(if (playing) 380 + index * 31 else 1100 + index * 20, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "bar$index")
+            Box(Modifier.weight(1f).height((height * scale).dp).clip(RoundedCornerShape(5.dp)).background(Brush.verticalGradient(listOf(Aqua, Lavender.copy(alpha = 0.65f)))))
         }
     }
 }
 
 @Composable
 private fun GlassSearch(value: String, onValueChange: (String) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(17.dp))
-            .background(Color.White.copy(alpha = 0.075f))
-            .padding(horizontal = 15.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.085f)).border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("⌕", color = Aqua, fontSize = 22.sp)
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(9.dp))
         Box(Modifier.weight(1f)) {
-            if (value.isEmpty()) Text("Buscar canciones o artistas...", color = Color(0xFF9F9AB9), fontSize = 13.sp)
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
-                textStyle = androidx.compose.ui.text.TextStyle(color = SoftWhite, fontSize = 13.sp),
-                modifier = Modifier.fillMaxWidth()
-            )
+            if (value.isEmpty()) Text("Buscar canciones o artistas...", color = Color(0xFFA9A3C3), fontSize = 12.sp)
+            BasicTextField(value, onValueChange, singleLine = true, textStyle = TextStyle(color = SoftWhite, fontSize = 13.sp), modifier = Modifier.fillMaxWidth())
         }
-        if (value.isNotEmpty()) Text("×", color = Color(0xFFCAC3E8), fontSize = 18.sp, modifier = Modifier.clickable { onValueChange("") })
+        if (value.isNotEmpty()) Text("×", color = Muted, fontSize = 19.sp, modifier = Modifier.clickable { onValueChange("") })
     }
 }
 
 @Composable
 private fun TabPill(text: String, selected: Boolean, onClick: () -> Unit) {
-    val color by animateColorAsState(
-        if (selected) Color(0xFF9E8BFF).copy(alpha = 0.30f) else Color.White.copy(alpha = 0.07f),
-        label = "tabColor"
-    )
-    Box(
-        Modifier
-            .clip(CircleShape)
-            .background(color)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 17.dp, vertical = 9.dp)
-    ) {
-        Text(text, color = if (selected) SoftWhite else Color(0xFFB8B2D0), fontSize = 12.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+    val tint by animateColorAsState(if (selected) Color(0xFF9D8AFF).copy(alpha = 0.34f) else Color.White.copy(alpha = 0.075f), label = "tab")
+    Box(Modifier.clip(CircleShape).background(tint).border(1.dp, Color.White.copy(alpha = if (selected) 0.25f else 0.10f), CircleShape).clickable(onClick = onClick).padding(horizontal = 17.dp, vertical = 9.dp)) {
+        Text(text, color = if (selected) SoftWhite else Muted, fontSize = 11.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
     }
 }
 
 @Composable
-private fun SongTile(
-    song: Song,
-    isCurrent: Boolean,
-    isFavorite: Boolean,
-    onClick: () -> Unit,
-    onFavorite: () -> Unit
-) {
-    val tint by animateColorAsState(
-        if (isCurrent) Color(0xFF8B79E8).copy(alpha = 0.24f) else Color.White.copy(alpha = 0.065f),
-        label = "tileTint"
-    )
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(19.dp))
-            .background(tint)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            Modifier
-                .size(43.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFF7564B8), Color(0xFF286B82)))),
-            contentAlignment = Alignment.Center
-        ) {
-            Text("♫", color = Color.White, fontSize = 21.sp)
-        }
-        Spacer(Modifier.width(12.dp))
+private fun SongTile(song: Song, isCurrent: Boolean, isFavorite: Boolean, onClick: () -> Unit, onFavorite: () -> Unit) {
+    val tint by animateColorAsState(if (isCurrent) Color(0xFF9B88FF).copy(alpha = 0.25f) else Color.White.copy(alpha = 0.065f), label = "song-tint")
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(19.dp)).background(tint).border(1.dp, Color.White.copy(alpha = if (isCurrent) 0.23f else 0.10f), RoundedCornerShape(19.dp)).clickable(onClick = onClick).padding(horizontal = 11.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(43.dp).clip(RoundedCornerShape(14.dp)).background(Brush.linearGradient(listOf(Color(0xFF9C8BDF), Color(0xFF347D91)))), contentAlignment = Alignment.Center) { Text("♫", color = Color.White, fontSize = 21.sp) }
+        Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f)) {
-            Text(song.title, color = SoftWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(song.title, color = SoftWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(3.dp))
-            Text(song.artist, color = Color(0xFFB7B1CE), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(song.artist, color = Muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Text(
-            if (isFavorite) "♥" else "♡",
-            color = if (isFavorite) Color(0xFFFF9FCB) else Color(0xFFBDB6D9),
-            fontSize = 21.sp,
-            modifier = Modifier
-                .clickable(onClick = onFavorite)
-                .padding(horizontal = 8.dp, vertical = 5.dp)
-        )
-        Text(if (isCurrent) "♫" else "•••", color = Aqua, fontSize = 14.sp)
+        Text(if (isFavorite) "♥" else "♡", color = if (isFavorite) Color(0xFFFFA5D0) else Muted, fontSize = 21.sp, modifier = Modifier.clickable(onClick = onFavorite).padding(horizontal = 8.dp, vertical = 5.dp))
+        Text(if (isCurrent) "♫" else "···", color = Aqua, fontSize = 14.sp)
     }
 }
 
 @Composable
-private fun MiniPlayer(
-    song: Song,
-    playing: Boolean,
-    onPlayPause: () -> Unit,
-    onNext: () -> Unit
-) {
-    GlassSurface(Modifier.fillMaxWidth(), radius = 22.dp, padding = 12.dp) {
+private fun MiniPlayer(song: Song, playing: Boolean, onPlayPause: () -> Unit, onNext: () -> Unit) {
+    GlassSurface(Modifier.fillMaxWidth(), radius = 23.dp, padding = 11.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(Brush.linearGradient(listOf(Lavender, Aqua))),
-                contentAlignment = Alignment.Center
-            ) { Text("♫", color = Ink, fontSize = 22.sp) }
-            Spacer(Modifier.width(11.dp))
+            Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(Brush.linearGradient(listOf(Lavender, Aqua))), contentAlignment = Alignment.Center) { Text("♫", color = Ink, fontSize = 22.sp) }
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(song.title, color = SoftWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(song.artist, color = Color(0xFFB9B3D0), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(song.title, color = SoftWhite, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(song.artist, color = Muted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             PlayerControl(if (playing) "Ⅱ" else "▶", onPlayPause)
             Spacer(Modifier.width(7.dp))
@@ -621,57 +384,32 @@ private fun MiniPlayer(
 
 @Composable
 private fun PlayerControl(label: String, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .size(37.dp)
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.12f))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(label, color = SoftWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+    Box(Modifier.size(37.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.13f)).border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Text(label, color = SoftWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
     }
 }
 
 @Composable
 private fun AccentButton(text: String, onClick: () -> Unit, compact: Boolean = false) {
-    Box(
-        Modifier
-            .shadow(if (compact) 8.dp else 14.dp, CircleShape, ambientColor = Lavender.copy(alpha = 0.4f))
-            .clip(CircleShape)
-            .background(Brush.horizontalGradient(listOf(Color(0xFFC7B5FF), Color(0xFF7CE5F0))))
-            .clickable(onClick = onClick)
-            .padding(horizontal = if (compact) 14.dp else 19.dp, vertical = if (compact) 8.dp else 11.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(text, color = Color(0xFF17132D), fontSize = if (compact) 9.sp else 12.sp, fontWeight = FontWeight.Black, letterSpacing = 0.5.sp)
+    Box(Modifier.shadow(if (compact) 9.dp else 15.dp, CircleShape, ambientColor = Lavender.copy(alpha = 0.45f)).clip(CircleShape).background(Brush.horizontalGradient(listOf(Color(0xFFE0D5FF), Color(0xFF8BEAF4)))).clickable(onClick = onClick).padding(horizontal = if (compact) 14.dp else 19.dp, vertical = if (compact) 8.dp else 11.dp), contentAlignment = Alignment.Center) {
+        Text(text, color = Color(0xFF17132D), fontSize = if (compact) 9.sp else 11.sp, fontWeight = FontWeight.Black, letterSpacing = 0.45.sp)
     }
 }
 
 @Composable
-private fun GlassSurface(
-    modifier: Modifier = Modifier,
-    radius: androidx.compose.ui.unit.Dp = 24.dp,
-    padding: androidx.compose.ui.unit.Dp = 16.dp,
-    content: @Composable () -> Unit
-) {
+private fun GlassSurface(modifier: Modifier = Modifier, radius: Dp = 24.dp, padding: Dp = 15.dp, content: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(radius)
     Box(
         modifier
-            .shadow(22.dp, RoundedCornerShape(radius), ambientColor = Color(0xFF8872FF).copy(alpha = 0.16f))
-            .clip(RoundedCornerShape(radius))
-            .background(Color.White.copy(alpha = 0.075f))
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.105f),
-                        Color(0xFF9B8CFF).copy(alpha = 0.045f),
-                        Color(0xFF72E8F2).copy(alpha = 0.035f),
-                        Color.White.copy(alpha = 0.025f)
-                    )
-                )
-            )
+            .shadow(24.dp, shape, ambientColor = Color(0xFF8872FF).copy(alpha = 0.22f))
+            .clip(shape)
+            .background(Color(0xFFB9C9FF).copy(alpha = 0.075f))
+            .background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.16f), Color(0xFF9D8CFF).copy(alpha = 0.075f), Color(0xFF72E8F2).copy(alpha = 0.055f), Color.White.copy(alpha = 0.035f))))
+            .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.42f), Color(0xFFB7A6FF).copy(alpha = 0.20f), Color(0xFF8BEAF4).copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f))), shape)
             .padding(padding)
     ) {
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.075f), Color.Transparent, Color.Black.copy(alpha = 0.035f)))))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.52f), Color.Transparent))))
         content()
     }
 }
