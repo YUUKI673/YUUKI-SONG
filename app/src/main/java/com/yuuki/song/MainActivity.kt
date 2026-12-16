@@ -218,7 +218,7 @@ private fun YuukiSongApp() {
                             Spacer(Modifier.height(6.dp))
                             Text("Permite el acceso al audio para llenar YUUKI SONG con tus canciones.", color = Muted, fontSize = 13.sp)
                             Spacer(Modifier.height(13.dp))
-                            AccentButton("DAR PERMISO") { permissionLauncher.launch(permissionName) }
+                            AccentButton("DAR PERMISO", onClick = { permissionLauncher.launch(permissionName) })
                         }
                     }
                 } else if (visibleSongs.isEmpty()) {
