@@ -471,18 +471,71 @@ private fun GlassSurface(modifier: Modifier = Modifier, radius: Dp = 24.dp, padd
     val shape = RoundedCornerShape(radius)
     Box(
         modifier
-            .shadow(24.dp, shape, ambientColor = Color(0xFF8872FF).copy(alpha = 0.22f))
+            .shadow(28.dp, shape, ambientColor = Color(0xFF8872FF).copy(alpha = 0.30f), spotColor = Color(0xFF58DCEB).copy(alpha = 0.16f))
             .clip(shape)
-            .graphicsLayer {
-                if (Build.VERSION.SDK_INT >= 31) renderEffect = android.graphics.RenderEffect.createBlurEffect(1.2f, 1.2f, android.graphics.Shader.TileMode.CLAMP).asComposeRenderEffect()
-            }
-            .background(Color(0xFFB9C9FF).copy(alpha = 0.105f))
-            .background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.16f), Color(0xFF9D8CFF).copy(alpha = 0.075f), Color(0xFF72E8F2).copy(alpha = 0.055f), Color.White.copy(alpha = 0.035f))))
-            .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.42f), Color(0xFFB7A6FF).copy(alpha = 0.20f), Color(0xFF8BEAF4).copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f))), shape)
+            // Capas de cristal: tinte frío, profundidad inferior y reflejo superior.
+            .background(Color(0xFF17213D).copy(alpha = 0.30f))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.205f),
+                        Color(0xFFB6A6FF).copy(alpha = 0.105f),
+                        Color(0xFF75E8F2).copy(alpha = 0.085f),
+                        Color(0xFF11152D).copy(alpha = 0.16f)
+                    )
+                )
+            )
+            .border(
+                width = 1.15.dp,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.66f),
+                        Color(0xFFBBAEFF).copy(alpha = 0.34f),
+                        Color(0xFF82F0F4).copy(alpha = 0.38f),
+                        Color.White.copy(alpha = 0.14f)
+                    )
+                ),
+                shape = shape
+            )
             .padding(padding)
     ) {
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.075f), Color.Transparent, Color.Black.copy(alpha = 0.035f)))))
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.52f), Color.Transparent))))
+        // Brillo especular suave en la parte superior del cristal.
+        Box(
+            Modifier
+                .matchParentSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.White.copy(alpha = 0.145f),
+                        0.18f to Color.White.copy(alpha = 0.055f),
+                        0.52f to Color.Transparent,
+                        1.0f to Color(0xFF070A20).copy(alpha = 0.12f)
+                    )
+                )
+        )
+        // Reflejo diagonal violeta/turquesa, como una lámina de vidrio pulido.
+        Box(
+            Modifier
+                .matchParentSize()
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.075f),
+                            Color.Transparent,
+                            Color(0xFF8BEAF4).copy(alpha = 0.045f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+        // Línea de luz interior que da sensación de grosor al borde.
+        Box(
+            Modifier
+                .matchParentSize()
+                .padding(1.dp)
+                .clip(RoundedCornerShape((radius - 1.dp).coerceAtLeast(0.dp)))
+                .border(0.65.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape((radius - 1.dp).coerceAtLeast(0.dp)))
+        )
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.72f), Color(0xFF9DEFF5).copy(alpha = 0.42f), Color.Transparent))))
         content()
     }
 }
