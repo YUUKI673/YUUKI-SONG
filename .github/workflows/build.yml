@@ -23,18 +23,14 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Extraer proyecto del ZIP
+      - name: Extraer proyecto Liquid Glass actualizado
         run: |
           unzip -q YUUKI-SONG-Android14-Project.zip -d extracted
-          test -d extracted/YUUKI-SONG
-
-      - name: Usar el MainActivity actualizado
-        run: |
-          mkdir -p extracted/YUUKI-SONG/app/src/main/java/com/yuuki/song
-          cp app/src/main/java/com/yuuki/song/MainActivity.kt extracted/YUUKI-SONG/app/src/main/java/com/yuuki/song/MainActivity.kt
+          test -f extracted/YUUKI-SONG/app/src/main/java/com/yuuki/song/MainActivity.kt
+          test -f extracted/YUUKI-SONG/app/build.gradle.kts
 
       - name: Compilar APK
-        run: gradle -p extracted/YUUKI-SONG :app:assembleDebug
+        run: gradle --no-daemon -p extracted/YUUKI-SONG :app:assembleDebug
 
       - name: Guardar APK
         uses: actions/upload-artifact@v4
